@@ -228,8 +228,12 @@
             </div>
           </div>
           <div class="f" id="ignored-row">
-            <label>Ignored fans<small>Fans you know are broken, until you replace them: they no longer trip the failsafe. The others stay at 20 % or more meanwhile</small></label>
+            <label>Ignored fans<small>Fans you know are broken, until you replace them: they no longer trip the failsafe</small></label>
             <div class="chips" role="group" aria-label="Ignored fans" id="ignored-fans"></div>
+          </div>
+          <div class="f" id="ignored-min-row">
+            <label for="ignored-min">Minimum speed with ignored fans<small>While a fan is ignored the others never go below this, nor below the minimum speed above</small></label>
+            <div class="num"><input type="number" id="ignored-min" min="5" max="60" step="1"><span class="muted">%</span></div>
           </div>
           <div class="f" id="pcie-row">
             <label>Third-party PCIe cards<small>Dell's extra cooling for cards it doesn't know. Off saves noise, but cards without a sensor then rely on the minimum speed</small></label>

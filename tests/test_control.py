@@ -110,7 +110,7 @@ class Protection(unittest.TestCase):
 
     def test_new_settings_are_validated(self):
         for bad in ({"ignored_fans": "Fan1"}, {"ignored_fans": [1]}, {"ignored_fans": ["A", "A"]},
-                    {"ignored_fans": list("ABCDE")}, {"min_speed": 70}, {"exhaust_limit": 10}, {"threshold_margin": 50},
+                    {"ignored_fans": list("ABCDE")}, {"ignored_min_speed": 4}, {"ignored_min_speed": 10.5}, {"min_speed": 70}, {"exhaust_limit": 10}, {"threshold_margin": 50},
                     {"bmc_thresholds": "yes"}, {"dry_run": 1}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 validate_settings(bad, dict(DEFAULT_SETTINGS))

@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): a major version (`:2`) never removes a setting
 or changes what an existing one does, so pinning the image to it is safe.
 
+## [2.14.1] - 2026-12-29
+
+- **The minimum speed while fans are ignored is a setting now**, from 5 % to 60 % and 10 % to start with; it was
+  always 20 %. The usual minimum speed still applies too: the higher of the two counts. Like the other protections,
+  only an admin can change it.
+
 ## [2.14.0] - 2026-12-29
 
 - **Fans you know are broken can be ignored until they are replaced** (Control → More protection and smoothing).

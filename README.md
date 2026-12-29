@@ -295,7 +295,8 @@ speed field warns when the calibration shows a fan would turn under its minimum 
 **Ignored fans.** A fan you know is broken keeps the failsafe on until you replace it, and a BMC with a failed
 fan often runs the others loud. **More protection and smoothing → Ignored fans** takes it out of the check: at
 0 RPM, reported as failed or gone from the list, it no longer trips the failsafe, sends the Fan failed alert or
-counts in the average RPM and the calibration. Meanwhile the other fans never go below 20 %, in every mode and
+counts in the average RPM and the calibration. Meanwhile the other fans never go below
+**Minimum speed with ignored fans** (10 %, or 5 to 60 % as you set it) nor below the usual minimum speed, in every mode and
 under every cap, and the calibration goes no lower. Everything else still trips the failsafe: another fan, a
 temperature, a sensor. At most a quarter of the fans can be ignored (at least one, at most four, never the only
 one): servers are built to run with a fan or a module lost, and three quarters of them can still make up for the

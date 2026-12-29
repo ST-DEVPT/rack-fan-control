@@ -28,7 +28,7 @@ from .widgets import WIDGET_FIELDS, homarr_widget, save_widget_fields, widget_fi
 KEY = b""  # set by app.main() once the data folder is known to be writable
 # what stands between a mistake and a hot server: only an admin session changes these, never a control token
 PROTECTIONS = ("failsafe_temp", "exhaust_limit", "bmc_thresholds", "threshold_margin", "min_speed", "pcie_cooling",
-               "ignored_fans")
+               "ignored_fans", "ignored_min_speed")
 log = logging.getLogger("fanctl.web")
 
 # Sessions and sign-in throttling live in sessions.py; the names stay importable from here.

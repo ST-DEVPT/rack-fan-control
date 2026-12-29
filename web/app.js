@@ -403,6 +403,8 @@ function renderIgnored() {
   const on = draft.ignored_fans || [], max = server?.ignored_max ?? 0;
   const names = [...new Set([...(server?.fan_names || []), ...on])];
   $("#ignored-row").hidden = !names.length;
+  $("#ignored-min-row").hidden = !on.length;
+  if (document.activeElement !== $("#ignored-min")) $("#ignored-min").value = draft.ignored_min_speed;
   setHTML($("#ignored-fans"), names.map(n => `<button type="button" data-fan="${esc(n)}" aria-pressed="${on.includes(n)}"${
     !on.includes(n) && on.length >= max ? " disabled" : ""}>${esc(n)}</button>`).join(""));
 }
@@ -520,7 +522,7 @@ $("#smart-forget").onclick = async () => {
 // The minimum speed against each fan's BMC minimum, from what the calibration measured: under it the
 // BMC logs an event, lights the amber LED and may run every fan at full speed.
 function minSpeedWarning() {
-  const c = server?.calibration, p = draft.min_speed;
+  const c = server?.calibration, p = draft.ignored_fans?.length ? Math.max(draft.min_speed, draft.ignored_min_speed) : draft.min_speed;
   const res = (c?.results || []).slice().sort((a, b) => a.pct - b.pct);
   for (const f of (server?.sensors?.fans || []).filter(f => f.floor && !f.ignored)) {
     const pts = res.filter(r => r.fans?.[f.name] != null).map(r => [r.pct, r.fans[f.name]]);
@@ -542,7 +544,7 @@ const CHANGE_LABELS = { mode: "mode", fixed_speed: "fixed speed", curve: "curve"
   smart_target: "smart target", failsafe_temp: "CPU failsafe", min_speed: "minimum speed", exhaust_limit: "exhaust limit",
   bmc_thresholds: "BMC thresholds", threshold_margin: "threshold margin", ramp_down_seconds: "ramp-down delay",
   quiet: "quiet hours", schedule: "schedule", dry_run: "dry run", pcie_cooling: "PCIe cooling",
-  ignored_fans: "ignored fans" };
+  ignored_fans: "ignored fans", ignored_min_speed: "minimum speed with ignored fans" };
 let changes = [];
 async function loadChanges() {
   const box = $("#changes-list");
@@ -737,6 +739,7 @@ $$("[data-quiet]").forEach(b => b.onclick = () => { draft.quiet = { ...draft.qui
 $("#quiet-start").onchange = e => { if (e.target.value) { draft.quiet = { ...draft.quiet, start: e.target.value }; touch(); } };
 $("#quiet-end").onchange = e => { if (e.target.value) { draft.quiet = { ...draft.quiet, end: e.target.value }; touch(); } };
 $("#quiet-max").oninput = e => { const v = +e.target.value; if (Number.isInteger(v) && v >= 0 && v <= 100) { draft.quiet = { ...draft.quiet, max_speed: v }; touch(); } };
+$("#ignored-min").oninput = e => { const v = +e.target.value; if (Number.isInteger(v) && v >= 5 && v <= 60) { draft.ignored_min_speed = v; touch(); } };
 $("#min-speed").oninput = e => { const v = +e.target.value; if (Number.isInteger(v) && v >= 0 && v <= 60) { draft.min_speed = v; touch(); } };
 $("#exhaust-limit").oninput = e => {
   const raw = e.target.value.trim(), v = fromT(+raw);
@@ -749,6 +752,8 @@ function coolingCuts(before, after) {
   const at65 = s => s.mode === "fixed" ? s.fixed_speed : s.mode === "curve" ? curveSpeed(s.curve, 65) : null;
   if (after.min_speed < before.min_speed && after.min_speed < 20)
     cuts.push(`${translate("Minimum speed")} ${before.min_speed} % → ${after.min_speed} %`);
+  if (after.ignored_fans?.length && after.ignored_min_speed < before.ignored_min_speed)
+    cuts.push(`${translate("Minimum speed with ignored fans")} ${before.ignored_min_speed} % → ${after.ignored_min_speed} %`);
   if (after.failsafe_temp >= before.failsafe_temp + 3)
     cuts.push(`${translate("CPU failsafe")} ${t(before.failsafe_temp)} → ${t(after.failsafe_temp)}`);
   if (before.exhaust_limit != null && after.exhaust_limit == null) cuts.push(translate("Exhaust air limit turned off"));

@@ -12,7 +12,7 @@ from collections import deque
 from .alerts import alert_config, notify
 from .config import (DATA_DIR, HISTORY_SECONDS, INTERVAL, LONG_BUCKET, LONG_SECONDS, SAVE_EVERY, STALL_SECONDS, read_json,
                      write_json)
-from .control import (DEFAULT_SETTINGS, IGNORED_MIN_SPEED, aggregate, apply_schedule, curve_speed, decide,
+from .control import (DEFAULT_SETTINGS, aggregate, apply_schedule, curve_speed, decide,
                       failed_fans, ignored_limit, learned_curve, quiet_cap, ramped, smart_step, speed_text,
                       validate_learned, validate_settings)
 from .drivers import DRIVERS, HOST_RE, DemoDriver, DriverError, RedfishDriver
@@ -143,13 +143,13 @@ class Server:
             self.window.clear()  # a new setting applies now, not after the ramp-down delay
         self.log(f"Settings saved{' by ' + who if who else ''}: mode {s['mode']}")
         if s["ignored_fans"] != was:
-            self.ignored_changed(s["ignored_fans"])
+            self.ignored_changed(s["ignored_fans"], s["ignored_min_speed"])
         notify(self, "settings_changed", mode=s["mode"], failsafe=s["failsafe_temp"])
         self.wake.set()
 
     # ---- fans known to be broken, ignored until they are replaced
 
-    def ignored_changed(self, names):
+    def ignored_changed(self, names, least):
         """The averages no longer cover the same fans: what they were compared with starts afresh."""
         with self.lock:
             self.rpm_at = {}
@@ -157,7 +157,7 @@ class Server:
             self.last_manual = self.probe = None
             if self.calibrating():
                 self.finish_calibration("stopped", "the ignored fans changed")
-            self.log(f"Ignored fans: {', '.join(names)}; the fans stay at {IGNORED_MIN_SPEED}% or more" if names
+            self.log(f"Ignored fans: {', '.join(names)}; the fans stay at {least}% or more" if names
                      else "No fan is ignored any more", "warn" if names else "info")
         self.save_history()  # rpm_at is kept there: a crash must not bring the old one back
 
@@ -382,7 +382,7 @@ class Server:
             if why:
                 return why
             now = time.time()
-            floor = max(getattr(self.driver, "min_speed", 0), IGNORED_MIN_SPEED if settings["ignored_fans"] else 0)
+            floor = max(getattr(self.driver, "min_speed", 0), settings["ignored_min_speed"] if settings["ignored_fans"] else 0)
             self.calib = {"status": "running", "started": now, "by": who, "cpu": st["cpu_temp"],
                           "steps": [p for p in self.CALIB_STEPS if p >= floor], "i": 0, "since": now,
                           "samples": [], "results": [], "reason": "", "floor": None, "suggested": None}
@@ -555,7 +555,7 @@ class Server:
         settings, (profile_cap, profile) = apply_schedule(self.settings(), local)
         quiet = quiet_cap(settings["quiet"], local)
         if settings["ignored_fans"]:  # in every mode, and past every cap
-            settings = {**settings, "min_speed": max(settings["min_speed"], IGNORED_MIN_SPEED)}
+            settings = {**settings, "min_speed": max(settings["min_speed"], settings["ignored_min_speed"])}
         # the lowest cap in force, and what to call it in the reason line
         cap, cap_name = min(((c, n) for c, n in ((quiet, "quiet hours"), (profile_cap, profile)) if c is not None),
                             default=(None, None))

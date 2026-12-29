@@ -19,6 +19,7 @@ DEFAULT_SETTINGS = {
     "min_speed": 20,           # never run the fans slower than this in manual modes: cards without a
                                # sensor (HBAs, NICs, NVMe, GPUs) are cooled by this airflow alone
     "ignored_fans": [],        # names of fans known to be broken: they never trip the failsafe (see ignored_limit)
+    "ignored_min_speed": 10,   # % the fans never go below while any fan is ignored: the others move its air too
     "exhaust_limit": 60,       # °C of exhaust air at which the BMC takes over; None turns it off
     "bmc_thresholds": True,    # also hand over when any sensor nears the warning threshold the BMC defines
     "threshold_margin": 5,     # how far below that threshold, in °C
@@ -116,7 +117,6 @@ def decide(settings, cpu_temp, was_failsafe=False, sensors=None):
     return "manual", max(speed, floor), reason, False
 
 
-IGNORED_MIN_SPEED = 20  # % the fans never go below while any fan is ignored: the others move its air too
 IGNORED_MAX = 4
 
 
@@ -248,6 +248,8 @@ def validate_settings(new, current):
             isinstance(n, str) and 1 <= len(n) <= 60 and n.isprintable() for n in ign) and len(set(ign)) == len(ign)):
         raise ValueError(f"ignored fans must be a list of up to {IGNORED_MAX} different fan names")
     s["ignored_fans"] = sorted(ign)
+    if not (type(s["ignored_min_speed"]) is int and 5 <= s["ignored_min_speed"] <= 60):
+        raise ValueError("minimum speed with ignored fans must be a whole number from 5 to 60")
     if s["exhaust_limit"] is not None and not (type(s["exhaust_limit"]) in (int, float) and 30 <= s["exhaust_limit"] <= 90):
         raise ValueError("exhaust limit must be between 30 and 90 °C, or empty to turn it off")
     if not (type(s["threshold_margin"]) in (int, float) and 0 <= s["threshold_margin"] <= 20):

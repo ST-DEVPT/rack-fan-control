@@ -444,18 +444,19 @@ class IgnoredFans(unittest.TestCase):
         self.run_with(srv, self.fans(Fan5A=0), self.OK + [("PCIe", 60, False)])
         self.assertEqual((srv.state["reason"], srv.calls[-1]), ("PCIe reports a fault", "auto"))
 
-    def test_the_minimum_is_20_in_every_mode_and_past_every_cap(self):
+    def test_the_minimum_holds_in_every_mode_and_past_every_cap(self):
         quiet = {"enabled": True, "start": "00:00", "end": "00:00", "max_speed": 5}
         low = [("CPU 1", 25, True), ("CPU 2", 25, True)] + self.OK[2:]
         for mode in ("fixed", "curve", "smart"):
-            for cap in ({}, {"quiet": quiet}):
+            for cap, least in (({}, 10), ({"quiet": quiet}, 10), ({"quiet": quiet, "ignored_min_speed": 7}, 7),
+                               ({"ignored_min_speed": 7, "min_speed": 15}, 15)):  # the higher of the two
                 with self.subTest(mode=mode, cap=cap):
-                    srv = self.server("ign-min", mode=mode, fixed_speed=5, min_speed=0, curve=[[30, 5], [70, 60]],
-                                      ramp_down_seconds=0, **cap)
+                    srv = self.server("ign-min", mode=mode, fixed_speed=5, curve=[[30, 5], [70, 60]],
+                                      ramp_down_seconds=0, **{"min_speed": 0, **cap})
                     self.run_with(srv, self.fans(Fan5A=0), low, 3)
                     srv.smart["last"] = 5.0
                     self.run_with(srv, self.fans(Fan5A=0), low, 3)
-                    self.assertEqual(srv.calls[-1], 20)
+                    self.assertEqual(srv.calls[-1], least)
 
     def test_taking_it_off_the_list_judges_it_again(self):
         srv = self.server("ign-back")
@@ -503,7 +504,7 @@ class IgnoredFans(unittest.TestCase):
             {"pct": p, "rpm": 3500, "fans": {"Fan1A": 4000, "Fan5A": 0}} for p in (30, 50)]}
         self.assertEqual(srv.expected_rpm(30), 4000)  # measured before it was ignored
 
-    def test_calibration_leaves_it_out_and_stays_at_20(self):
+    def test_calibration_leaves_it_out_and_keeps_the_minimum(self):
         srv = self.server("ign-cal")
         srv.CALIB_SETTLE = 0
         self.assertIsNone(srv.start_calibration())
@@ -519,7 +520,7 @@ class IgnoredFans(unittest.TestCase):
             srv.answers = [reading(self.OK, fans)]
             srv.cycle()
         c = srv.calib
-        self.assertEqual((c["status"], c["results"][-1]["pct"], c["suggested"]), ("done", 20, 20))
+        self.assertEqual((c["status"], c["results"][-1]["pct"], c["suggested"]), ("done", 10, 10))
         self.assertTrue(all(r["steady"] and r["ok"] and "Fan5A" not in r["fans"] for r in c["results"]))
 
     def test_changing_the_list_stops_a_calibration(self):

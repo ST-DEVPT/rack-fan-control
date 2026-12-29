@@ -364,7 +364,8 @@ class HTTP(Base):
             full = SERVERS["rack-b"].settings()  # the whole settings back unchanged: fine
             self.assertEqual(self.req("POST", "/api/settings?server=rack-b", full, bearer)[0], 200)
             for weaker in ({"failsafe_temp": 90}, {"exhaust_limit": None}, {"bmc_thresholds": False},
-                           {"min_speed": 10}, {"pcie_cooling": False}, {"ignored_fans": ["Fan1"]}):
+                           {"min_speed": 10}, {"pcie_cooling": False}, {"ignored_fans": ["Fan1"]},
+                           {"ignored_min_speed": 5}):
                 with self.subTest(weaker=weaker):
                     st, _, data = self.req("POST", "/api/settings?server=rack-b", weaker, bearer)
                     self.assertEqual(st, 403)

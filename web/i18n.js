@@ -157,8 +157,12 @@ const PT = {
   "BMC thresholds": "limites do BMC", "threshold margin": "margem dos limites", "ramp-down delay": "atraso a abrandar",
   "quiet hours": "horário silencioso", "schedule": "horário", "dry run": "simulação", "PCIe cooling": "arrefecimento PCIe", "ignored fans": "ventoinhas ignoradas",
   "Ignored fans": "Ventoinhas ignoradas", "· ignored": "· ignorada",
-  "Fans you know are broken, until you replace them: they no longer trip the failsafe. The others stay at 20 % or more meanwhile":
-    "Ventoinhas que sabe estarem avariadas, até as trocar: deixam de ativar o failsafe. Entretanto, as outras ficam a 20 % ou mais",
+  "Fans you know are broken, until you replace them: they no longer trip the failsafe":
+    "Ventoinhas que sabe estarem avariadas, até as trocar: deixam de ativar o failsafe",
+  "Minimum speed with ignored fans": "Velocidade mínima com ventoinhas ignoradas",
+  "minimum speed with ignored fans": "velocidade mínima com ventoinhas ignoradas",
+  "While a fan is ignored the others never go below this, nor below the minimum speed above":
+    "Enquanto houver uma ventoinha ignorada, as outras nunca descem abaixo disto, nem da velocidade mínima acima",
   "Fans that no longer trip the failsafe": "Ventoinhas que deixam de ativar o failsafe",
   "No fan is ignored any more": "Já não há ventoinhas ignoradas", "the ignored fans changed": "as ventoinhas ignoradas mudaram",
   "the fans have not been read yet; try again once the BMC answers": "as ventoinhas ainda não foram lidas; tente quando o BMC responder",
