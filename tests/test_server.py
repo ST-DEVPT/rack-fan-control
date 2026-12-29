@@ -1,7 +1,9 @@
 import json
 import unittest
 
+from fanctl import alerts
 from fanctl.config import DATA_DIR as DATA, write_json
+from fanctl.control import ignored_limit
 from fanctl.server import SERVERS, Server, env_servers, validate_server
 
 
@@ -386,6 +388,145 @@ class FailSafe(unittest.TestCase):
         srv.cycle()
         self.assertEqual(srv.calls, [25])
         self.assertIn("Supermicro floor 25%", srv.state["reason"])
+
+
+class IgnoredFans(unittest.TestCase):
+    """Fans known to be broken do not trip the failsafe; everything else still does."""
+    OK = FailSafe.OK
+
+    def tearDown(self):
+        for f in DATA.glob("*-ign-*.json"):
+            f.unlink()
+
+    def server(self, sid, **settings):
+        srv = Scripted(sid, {"mode": "fixed", "fixed_speed": 30, "ignored_fans": ["Fan5A"], **settings})
+        srv.answers = [reading(self.OK, self.fans())]
+        srv.cycle()                                   # every fan seen turning
+        return srv
+
+    def fans(self, gone=(), bad=(), **rpm):
+        return [{"name": n, "rpm": rpm.get(n, 4000), "pct": None, "ok": n not in bad}
+                for n in ("Fan1A", "Fan2A", "Fan3A", "Fan4A", "Fan5A", "Fan1B", "Fan2B", "Fan3B") if n not in gone]
+
+    def run_with(self, srv, fans, temps=None, cycles=5):
+        srv.answers = [reading(temps or self.OK, fans)]
+        for _ in range(cycles):
+            srv.cycle()
+
+    def test_stopped_flagged_or_gone_keeps_manual_control(self):
+        for i, fans in enumerate((self.fans(Fan5A=0), self.fans(bad=["Fan5A"], Fan5A=0), self.fans(gone=["Fan5A"]))):
+            with self.subTest(i):
+                srv = self.server(f"ign-ok{i}")
+                self.run_with(srv, fans)
+                self.assertEqual((srv.state["failsafe"], srv.state["effective"], srv.calls[-1]), (False, "manual", 30))
+                self.assertFalse(any("Fan5A failed" in e["msg"] or "Fan5A dropped" in e["msg"] for e in srv.events))
+
+    def test_an_empty_list_is_as_before(self):
+        for i, (fans, why) in enumerate(((self.fans(Fan5A=0), "fan Fan5A failed"),
+                                         (self.fans(gone=["Fan5A"]), "fan Fan5A stopped reporting"))):
+            srv = self.server(f"ign-none{i}", ignored_fans=[], fixed_speed=5, min_speed=0)
+            self.assertEqual(srv.calls[-1], 5)
+            self.run_with(srv, fans)
+            self.assertEqual((srv.state["reason"], srv.calls[-1]), (why, "auto"))
+
+    def test_another_fan_or_a_hot_cpu_still_trips_the_failsafe(self):
+        srv = self.server("ign-other")
+        self.run_with(srv, self.fans(Fan5A=0, Fan3B=0))
+        self.assertEqual((srv.state["reason"], srv.calls[-1]), ("fan Fan3B failed", "auto"))
+        srv = self.server("ign-gone")
+        self.run_with(srv, self.fans(gone=["Fan3B"], Fan5A=0))
+        self.assertEqual((srv.state["reason"], srv.calls[-1]), ("fan Fan3B stopped reporting", "auto"))
+        srv = self.server("ign-hot")
+        self.run_with(srv, self.fans(Fan5A=0), [("CPU 1", 80, True)] + self.OK[1:])
+        self.assertTrue(srv.state["failsafe"])
+        self.assertEqual(srv.calls[-1], "auto")
+        srv = self.server("ign-sensor")
+        self.run_with(srv, self.fans(Fan5A=0), self.OK + [("PCIe", 60, False)])
+        self.assertEqual((srv.state["reason"], srv.calls[-1]), ("PCIe reports a fault", "auto"))
+
+    def test_the_minimum_is_20_in_every_mode_and_past_every_cap(self):
+        quiet = {"enabled": True, "start": "00:00", "end": "00:00", "max_speed": 5}
+        low = [("CPU 1", 25, True), ("CPU 2", 25, True)] + self.OK[2:]
+        for mode in ("fixed", "curve", "smart"):
+            for cap in ({}, {"quiet": quiet}):
+                with self.subTest(mode=mode, cap=cap):
+                    srv = self.server("ign-min", mode=mode, fixed_speed=5, min_speed=0, curve=[[30, 5], [70, 60]],
+                                      ramp_down_seconds=0, **cap)
+                    self.run_with(srv, self.fans(Fan5A=0), low, 3)
+                    srv.smart["last"] = 5.0
+                    self.run_with(srv, self.fans(Fan5A=0), low, 3)
+                    self.assertEqual(srv.calls[-1], 20)
+
+    def test_taking_it_off_the_list_judges_it_again(self):
+        srv = self.server("ign-back")
+        self.run_with(srv, self.fans(Fan5A=0))
+        srv.save_settings({**srv.settings(), "ignored_fans": []})
+        self.assertIn("No fan is ignored any more", [e["msg"] for e in srv.events])
+        self.run_with(srv, self.fans(Fan5A=0))
+        self.assertEqual(srv.state["reason"], "fan Fan5A failed")
+
+    def test_a_failsafe_it_caused_ends_once_it_is_ignored(self):
+        srv = self.server("ign-late", ignored_fans=[])
+        self.run_with(srv, self.fans(Fan5A=0))
+        self.assertTrue(srv.state["failsafe"])
+        srv.save_settings({**srv.settings(), "ignored_fans": ["Fan5A"]})
+        srv.failsafe_since -= 301
+        self.run_with(srv, self.fans(Fan5A=0), cycles=2)
+        self.assertEqual((srv.state["failsafe"], srv.state["effective"], srv.fans_failed), (False, "manual", set()))
+
+    def test_too_many_in_the_file_ignores_none(self):
+        srv = self.server("ign-many", ignored_fans=["Fan1A", "Fan2A", "Fan5A"])  # 8 fans: 2 at most
+        self.run_with(srv, self.fans(Fan5A=0))
+        self.assertEqual((srv.state["reason"], srv.calls[-1]), ("fan Fan5A failed", "auto"))
+        self.assertEqual(srv.summary()["ignored_fans"], [])
+        self.assertEqual(sum("none is ignored" in e["msg"] for e in srv.events), 1)
+
+    def test_shown_before_the_first_reading_and_old_averages_stay_gone(self):
+        srv = self.server("ign-start", ignored_fans=[])
+        srv.rpm_at = {30: 3000}
+        srv.save_settings({**srv.settings(), "ignored_fans": ["Fan5A"]})
+        again = Server({"id": "ign-start", "name": "x", "driver": "demo"})  # restarted, the BMC not read yet
+        self.assertEqual((again.summary()["ignored_fans"], again.ignored_state()["ignored_fans"]), (["Fan5A"],) * 2)
+        again.load_history()
+        self.assertEqual(again.rpm_at, {})
+
+    def test_limit(self):
+        self.assertEqual([ignored_limit(n) for n in (0, 1, 2, 6, 8, 12, 16, 40)], [0, 0, 1, 1, 2, 3, 4, 4])
+
+    def test_it_does_not_move_the_averages(self):
+        srv = self.server("ign-avg")
+        for rpm in (0, 4000):                         # it stops and starts: the average stays
+            self.run_with(srv, self.fans(Fan5A=rpm), cycles=1)
+            self.assertEqual(srv.history[-1]["rpm"], 4000)
+            self.assertEqual(alerts.rpm_text(srv.state["sensors"]["fans"]), "4,000")
+        srv.calib = {"status": "done", "results": [
+            {"pct": p, "rpm": 3500, "fans": {"Fan1A": 4000, "Fan5A": 0}} for p in (30, 50)]}
+        self.assertEqual(srv.expected_rpm(30), 4000)  # measured before it was ignored
+
+    def test_calibration_leaves_it_out_and_stays_at_20(self):
+        srv = self.server("ign-cal")
+        srv.CALIB_SETTLE = 0
+        self.assertIsNone(srv.start_calibration())
+        for n in range(100):
+            if not srv.calibrating():
+                break
+            pct = srv.calib["steps"][srv.calib["i"]]
+            fans = self.fans(Fan5A=4000 * (n % 2))
+            for f in fans:
+                f["floor"] = 840
+                if f["name"] != "Fan5A":
+                    f["rpm"] = 2000 + 40 * pct
+            srv.answers = [reading(self.OK, fans)]
+            srv.cycle()
+        c = srv.calib
+        self.assertEqual((c["status"], c["results"][-1]["pct"], c["suggested"]), ("done", 20, 20))
+        self.assertTrue(all(r["steady"] and r["ok"] and "Fan5A" not in r["fans"] for r in c["results"]))
+
+    def test_changing_the_list_stops_a_calibration(self):
+        srv = self.server("ign-calstop")
+        self.assertIsNone(srv.start_calibration())
+        srv.save_settings({**srv.settings(), "ignored_fans": []})
+        self.assertEqual((srv.calib["status"], srv.calib["reason"]), ("stopped", "the ignored fans changed"))
 
 
 class Calibration(unittest.TestCase):

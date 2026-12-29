@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): a major version (`:2`) never removes a setting
 or changes what an existing one does, so pinning the image to it is safe.
 
+## [2.14.0] - 2026-12-29
+
+- **Fans you know are broken can be ignored until they are replaced** (Control → More protection and smoothing).
+  A stopped fan kept the failsafe on, and the BMC ran the others loud, for as long as the part took to arrive. An
+  ignored fan no longer trips the failsafe or sends the Fan failed alert, whether it stops, is reported as failed
+  or disappears. The list is empty by default, and nothing changes while it is.
+- While any fan is ignored the others never go below 20 %, in every mode and under every cap. Another fan that
+  fails, a temperature or a sensor trips the failsafe as before.
+- At most a quarter of the fans can be ignored: at least one, at most four, never the only one. Only an admin can
+  change the list. The server's page and the overview always show it, and the event log records each change.
+- An ignored fan is left out of the average RPM, of the checks that the BMC follows the speed, and of the
+  calibration, where a fan that stops and starts spoiled every step.
+
 ## [2.13.7] - 2026-11-28
 
 - **A fan that dips no longer speeds the fans up.** A fan under its BMC minimum raised every fan's speed to 5 %

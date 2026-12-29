@@ -284,7 +284,9 @@ html:has(body.embed), body.embed { height: 100%; }
 .lvl::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 12px; }
 .chips button { border: 1px solid var(--rule); background: var(--surface); border-radius: 4px; padding: 1px 6px; font: 11.5px var(--mono); color: var(--ink-2); }
-.chips button:hover { border-color: var(--ink); color: var(--ink); }
+.chips button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.chips button:disabled { opacity: .45; }
+.chips button:not(:disabled):not([aria-pressed="true"]):hover { border-color: var(--ink); color: var(--ink); }
 
 /* Discord-style preview */
 .dc { display: flex; gap: 12px; padding: 14px; border-radius: 8px; background: #313338; color: #dbdee1; font: 14px/1.4 var(--sans); }

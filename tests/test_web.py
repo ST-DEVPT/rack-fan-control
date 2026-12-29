@@ -329,6 +329,27 @@ class HTTP(Base):
             srv.calib = None
             srv.calib_file.unlink(missing_ok=True)
 
+    def test_ignored_fans(self):
+        srv = SERVERS["rack-b"]
+        before = srv.settings()
+        fans = [{"name": f"Fan{i}", "rpm": 4000, "pct": None, "ok": True} for i in range(1, 9)]
+        kept, srv.state["sensors"] = srv.state["sensors"], {**(srv.state["sensors"] or {"temps": []}), "fans": fans}
+        try:
+            for names, why in ((["Fan99"], "no fan called Fan99"), (["Fan1", "Fan2", "Fan3"], "at most 2")):
+                st, _, data = self.post("/api/settings?server=rack-b", {"ignored_fans": names})
+                self.assertEqual(st, 400)
+                self.assertIn(why, json.loads(data)["error"])
+            srv.spun.add("FanGone")  # it turned, then left the readings: still offered, and accepted
+            self.assertIn("FanGone", json.loads(self.get("/api/state?server=rack-b")[2])["fan_names"])
+            self.assertEqual(self.post("/api/settings?server=rack-b", {"ignored_fans": ["FanGone"]})[0], 200)
+            self.assertEqual(self.post("/api/settings?server=rack-b", {"ignored_fans": ["Fan2", "Fan1"]})[0], 200)
+            self.assertEqual(srv.settings()["ignored_fans"], ["Fan1", "Fan2"])
+            self.assertTrue(any(e["msg"].startswith("Ignored fans: Fan1, Fan2") for e in srv.events))
+        finally:
+            srv.spun.discard("FanGone")
+            srv.save_settings(before)
+            srv.state["sensors"] = kept
+
     def test_control_token(self):
         """Automations: read state, change fan settings, hand over; nothing an admin account guards."""
         st, _, data = self.post("/api/tokens", {"name": "HA", "kind": "control"})
@@ -343,7 +364,7 @@ class HTTP(Base):
             full = SERVERS["rack-b"].settings()  # the whole settings back unchanged: fine
             self.assertEqual(self.req("POST", "/api/settings?server=rack-b", full, bearer)[0], 200)
             for weaker in ({"failsafe_temp": 90}, {"exhaust_limit": None}, {"bmc_thresholds": False},
-                           {"min_speed": 10}, {"pcie_cooling": False}):
+                           {"min_speed": 10}, {"pcie_cooling": False}, {"ignored_fans": ["Fan1"]}):
                 with self.subTest(weaker=weaker):
                     st, _, data = self.req("POST", "/api/settings?server=rack-b", weaker, bearer)
                     self.assertEqual(st, 403)

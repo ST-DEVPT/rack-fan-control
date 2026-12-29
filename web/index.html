@@ -79,6 +79,8 @@
   <div class="alert" id="alert" role="alert"><b id="alert-title"></b><span id="alert-msg"></span>
     <button class="inline-btn" id="accept-cert" type="button" hidden>Accept the new certificate</button></div>
 
+  <div class="note warn" id="ignored-note" role="status" hidden></div>
+
   <div class="readouts">
     <div class="ro"><div class="lbl">CPU <em id="cpu-name"></em></div><div class="v" id="v-cpu">—</div><div class="sub" id="s-cpu"></div><svg class="spark" id="sp-cpu"></svg></div>
     <div class="ro"><div class="lbl">Fans</div><div class="v" id="v-speed">—</div><div class="sub" id="s-speed"></div><svg class="spark" id="sp-speed"></svg></div>
@@ -200,7 +202,7 @@
           </div>
         </div>
         <details class="advanced" id="advanced">
-          <summary>More protection and smoothing<small>Exhaust and sensor limits, ramp-down, schedule, dry run</small></summary>
+          <summary>More protection and smoothing<small>Exhaust and sensor limits, ramp-down, schedule, dry run, ignored fans</small></summary>
           <div class="f">
             <label for="exhaust-limit">Exhaust air limit<small>The BMC takes the fans back when the air leaving the server gets this hot. Empty turns it off</small></label>
             <div class="num"><input type="number" id="exhaust-limit" min="30" max="90" step="1" placeholder="off"><span class="muted tu">°C</span></div>
@@ -224,6 +226,10 @@
             <div class="mini" role="group" aria-label="Dry run" id="dry">
               <button data-dry="false">Off</button><button data-dry="true">On</button>
             </div>
+          </div>
+          <div class="f" id="ignored-row">
+            <label>Ignored fans<small>Fans you know are broken, until you replace them: they no longer trip the failsafe. The others stay at 20 % or more meanwhile</small></label>
+            <div class="chips" role="group" aria-label="Ignored fans" id="ignored-fans"></div>
           </div>
           <div class="f" id="pcie-row">
             <label>Third-party PCIe cards<small>Dell's extra cooling for cards it doesn't know. Off saves noise, but cards without a sensor then rely on the minimum speed</small></label>

@@ -155,7 +155,13 @@ const PT = {
   "mode": "modo", "fixed speed": "velocidade fixa", "curve": "curva", "curve sensor": "sensor da curva",
   "smart target": "alvo do smart", "minimum speed": "velocidade mínima", "exhaust limit": "limite da saída de ar",
   "BMC thresholds": "limites do BMC", "threshold margin": "margem dos limites", "ramp-down delay": "atraso a abrandar",
-  "quiet hours": "horário silencioso", "schedule": "horário", "dry run": "simulação", "PCIe cooling": "arrefecimento PCIe",
+  "quiet hours": "horário silencioso", "schedule": "horário", "dry run": "simulação", "PCIe cooling": "arrefecimento PCIe", "ignored fans": "ventoinhas ignoradas",
+  "Ignored fans": "Ventoinhas ignoradas", "· ignored": "· ignorada",
+  "Fans you know are broken, until you replace them: they no longer trip the failsafe. The others stay at 20 % or more meanwhile":
+    "Ventoinhas que sabe estarem avariadas, até as trocar: deixam de ativar o failsafe. Entretanto, as outras ficam a 20 % ou mais",
+  "Fans that no longer trip the failsafe": "Ventoinhas que deixam de ativar o failsafe",
+  "No fan is ignored any more": "Já não há ventoinhas ignoradas", "the ignored fans changed": "as ventoinhas ignoradas mudaram",
+  "the fans have not been read yet; try again once the BMC answers": "as ventoinhas ainda não foram lidas; tente quando o BMC responder",
   "Load": "Carregar", "Earlier settings": "Definições anteriores", "BMC event log": "Registo de eventos do BMC",
   "Proxmox backups": "Cópias de segurança do Proxmox", "Read again": "Ler outra vez", "Clear the log": "Limpar o registo",
   "Reading the BMC…": "A ler o BMC…", "Event log cleared": "Registo de eventos limpo", "Nothing saved yet.": "Ainda nada foi guardado.", "the oldest kept": "a mais antiga guardada",
@@ -222,8 +228,8 @@ const PT = {
   "At or above this, the BMC takes the fans back": "A partir deste valor, o BMC retoma as ventoinhas",
   "Fans never go below this in fixed, curve and smart modes. Cards without a sensor rely on it":
     "As ventoinhas nunca descem abaixo disto nos modos fixo, curva e smart. As placas sem sensor dependem disto",
-  "More protection and smoothing": "Mais proteção e suavização", "Exhaust and sensor limits, ramp-down, schedule, dry run":
-    "Limites de saída de ar e sensores, abrandamento, horário, simulação",
+  "More protection and smoothing": "Mais proteção e suavização", "Exhaust and sensor limits, ramp-down, schedule, dry run, ignored fans":
+    "Limites de saída de ar e sensores, abrandamento, horário, simulação, ventoinhas ignoradas",
   "The BMC takes the fans back when the air leaving the server gets this hot. Empty turns it off":
     "O BMC retoma as ventoinhas quando o ar a sair do servidor chega a esta temperatura. Vazio desliga",
   "Dell's extra cooling for cards it doesn't know. Off saves noise, but cards without a sensor then rely on the minimum speed":
@@ -404,6 +410,14 @@ const PT_PATTERNS = [
   [/^Can't reach Fan Control\. Readings below are from (.+)\.$/, "Sem ligação ao Fan Control. As leituras abaixo são das $1."], [/^Between (.+) and (.+)$/, "Entre $1 e $2"], [/^v(.+) available$/, "v$1 disponível"], [/^Could not save: (.+)$/, "Não foi possível guardar: $1"],
   [/^Test "(.+)" sent to (ntfy|gotify|webhook)$/, "Teste \"$1\" enviado para $2"],
   [/^Revoke (.+)\? Whatever uses it stops working\.$/, "Revogar $1? O que o usa deixa de funcionar."],
+  [/^Ignored fans: (.+)\. If one stops, the failsafe does not trip\. Take it off the list once it is replaced\.$/,
+    "Ventoinhas ignoradas: $1. Se uma parar, o failsafe não é ativado. Tire-a da lista quando for trocada."],
+  [/^Ignored fans: (.+); the fans stay at (\d+)% or more$/, "Ventoinhas ignoradas: $1; as ventoinhas ficam a $2% ou mais"],
+  [/^Ignored fans: (.+)$/, "Ventoinhas ignoradas: $1"],
+  [/^(\d+) fans to ignore, more than the (\d+) allowed here: none is ignored$/,
+    "$1 ventoinhas a ignorar, mais do que as $2 permitidas aqui: nenhuma é ignorada"],
+  [/^at most (\d+) of this server's fans can be ignored$/, "neste servidor podem ser ignoradas no máximo $1 ventoinhas"],
+  [/^this server has no fan called (.+)$/, "este servidor não tem nenhuma ventoinha chamada $1"],
   [/^Fan (.+) failed: (.+)$/, "Ventoinha $1 avariada: $2"],
   [/^Fan (.+) dropped to (.+) twice in (\d+) min: it may be failing$/, "A ventoinha $1 desceu a $2 duas vezes em $3 min: pode estar a avariar"], [/^Fan (.+) is spinning again$/, "A ventoinha $1 voltou a rodar"],
   [/^The BMC did not follow the fans to (\d+)%: their RPM stayed near (\d+)$/, "O BMC não levou as ventoinhas a $1%: ficaram perto de $2 RPM"],

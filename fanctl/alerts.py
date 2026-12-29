@@ -437,7 +437,8 @@ def report_values(server, minutes):
         "cpu_min": num(min(cpu) if cpu else None), "cpu_avg": num(avg(cpu)), "cpu_max": num(max(cpu) if cpu else None),
         "speed_avg": num(avg(speed), "%"), "power_avg": num(avg(watts)),
         "dell_pct": num(100 * sum(p.get("speed") is None for p in pts) / len(pts) if pts else None),
-        "fan_now": num(avg([f["pct"] for f in sens.get("fans", []) if f["pct"] is not None]), "%"),
+        "fan_now": num(avg([f["pct"] for f in sens.get("fans", [])
+                            if f["pct"] is not None and not f.get("ignored")]), "%"),
         "watts": num(sens.get("watts")), "inlet": num(sens.get("inlet")), "exhaust": num(sens.get("exhaust")),
     }
     return values, {"cpu": cpu, "speed": speed, "watts": watts}, events
@@ -528,7 +529,7 @@ def reporter(servers):
 
 
 def rpm_text(fans):
-    rpms = [f["rpm"] for f in fans if f.get("rpm") is not None]
+    rpms = [f["rpm"] for f in fans if f.get("rpm") is not None and not f.get("ignored")]
     return f"{round(sum(rpms) / len(rpms)):,}" if rpms else "—"
 
 

@@ -12,8 +12,9 @@ from collections import deque
 from .alerts import alert_config, notify
 from .config import (DATA_DIR, HISTORY_SECONDS, INTERVAL, LONG_BUCKET, LONG_SECONDS, SAVE_EVERY, STALL_SECONDS, read_json,
                      write_json)
-from .control import (DEFAULT_SETTINGS, aggregate, apply_schedule, curve_speed, decide, failed_fans, learned_curve,
-                      quiet_cap, ramped, smart_step, speed_text, validate_learned, validate_settings)
+from .control import (DEFAULT_SETTINGS, IGNORED_MIN_SPEED, aggregate, apply_schedule, curve_speed, decide,
+                      failed_fans, ignored_limit, learned_curve, quiet_cap, ramped, smart_step, speed_text,
+                      validate_learned, validate_settings)
 from .drivers import DRIVERS, HOST_RE, DemoDriver, DriverError, RedfishDriver
 
 log = logging.getLogger("fanctl.server")
@@ -58,6 +59,8 @@ class Server:
         self.fan_dips = {}     # fan name -> [time, ...] it stopped or read under its BMC minimum (see DIP_WINDOW)
         self.dips_told = {}    # fan name -> when its dips were last told
         self.fans_failed = set()
+        self.fans_ignored = set()  # the ones settings["ignored_fans"] names, while within the limit
+        self.over_ignored = False  # more ignored than allowed: said once
         self.spun = set()          # fans seen turning since the start: only those can fail (see check_fans)
         self.fans_missing = {}     # fan that turned -> readings in a row it has been absent
         self.last_bug = None       # the last controller error told, so a persistent one is told once
@@ -128,6 +131,7 @@ class Server:
     CHANGES_KEPT = 20  # settings versions kept per server
 
     def save_settings(self, s, who=""):
+        was = self.settings()["ignored_fans"]
         write_json(self.settings_file, s)
         rows = self.changes()
         rows.append({"t": round(time.time()), "who": who, "settings": s})
@@ -138,8 +142,66 @@ class Server:
         with self.lock:
             self.window.clear()  # a new setting applies now, not after the ramp-down delay
         self.log(f"Settings saved{' by ' + who if who else ''}: mode {s['mode']}")
+        if s["ignored_fans"] != was:
+            self.ignored_changed(s["ignored_fans"])
         notify(self, "settings_changed", mode=s["mode"], failsafe=s["failsafe_temp"])
         self.wake.set()
+
+    # ---- fans known to be broken, ignored until they are replaced
+
+    def ignored_changed(self, names):
+        """The averages no longer cover the same fans: what they were compared with starts afresh."""
+        with self.lock:
+            self.rpm_at = {}
+            self.follow_speed, self.follow_strikes, self.not_following = None, 0, False
+            self.last_manual = self.probe = None
+            if self.calibrating():
+                self.finish_calibration("stopped", "the ignored fans changed")
+            self.log(f"Ignored fans: {', '.join(names)}; the fans stay at {IGNORED_MIN_SPEED}% or more" if names
+                     else "No fan is ignored any more", "warn" if names else "info")
+        self.save_history()  # rpm_at is kept there: a crash must not bring the old one back
+
+    def ignored_count(self, names, fans):
+        """(how many fans these names cover, how many may be ignored). Fans gone from the list count too."""
+        present, names = [f["name"] for f in fans], set(names)
+        gone = (self.spun | names) - set(present)
+        return sum(n in names for n in present) + len(names - set(present)), ignored_limit(len(present) + len(gone))
+
+    def ignored_state(self):
+        """For the page: the fans ignored, how many may be, and the names to choose from. A fan that has gone
+        from the readings is still offered: that is one way they fail."""
+        with self.lock:
+            fans = (self.state["sensors"] or {}).get("fans", [])
+            on = [] if self.over_ignored else self.settings()["ignored_fans"]  # known before the first reading
+            names = [f["name"] for f in fans]
+            return {"ignored_fans": on, "ignored_max": self.ignored_count(on, fans)[1],
+                    "fan_names": names + sorted((self.spun | set(on)) - set(names))}
+
+    def refuse_ignored(self, names):
+        """Why these fans cannot be ignored, or None."""
+        with self.lock:
+            fans = (self.state["sensors"] or {}).get("fans", [])
+            if not fans:
+                return "the fans have not been read yet; try again once the BMC answers"
+            unknown = set(names) - {f["name"] for f in fans} - self.spun - self.fans_ignored
+            if unknown:
+                return f"this server has no fan called {', '.join(sorted(unknown))}"
+            count, limit = self.ignored_count(names, fans)
+            return f"at most {limit} of this server's fans can be ignored" if count > limit else None
+
+    def mark_ignored(self, names, fans):
+        """Mark each reading of an ignored fan, so no average counts it. The limit is checked here too: a
+        restored backup or a file edited by hand must not switch the protection off."""
+        with self.lock:
+            count, limit = self.ignored_count(names, fans)
+            over = bool(names and fans) and count > limit
+            if over and not self.over_ignored:
+                self.log(f"{count} fans to ignore, more than the {limit} allowed here: none is ignored", "error")
+            self.over_ignored = over
+            self.fans_ignored = set() if over else set(names)
+            self.fans_failed -= self.fans_ignored
+            for f in fans:
+                f["ignored"] = f["name"] in self.fans_ignored
 
     def changes(self):
         """The settings saved before, oldest first: {t, who, settings}."""
@@ -320,7 +382,7 @@ class Server:
             if why:
                 return why
             now = time.time()
-            floor = getattr(self.driver, "min_speed", 0)
+            floor = max(getattr(self.driver, "min_speed", 0), IGNORED_MIN_SPEED if settings["ignored_fans"] else 0)
             self.calib = {"status": "running", "started": now, "by": who, "cpu": st["cpu_temp"],
                           "steps": [p for p in self.CALIB_STEPS if p >= floor], "i": 0, "since": now,
                           "samples": [], "results": [], "reason": "", "floor": None, "suggested": None}
@@ -341,7 +403,8 @@ class Server:
             c = self.calib
             if not self.calibrating():
                 return None
-            rpms = {f["name"]: [f["rpm"], f.get("ok", True)] for f in sensors["fans"] if f["rpm"] is not None}
+            rpms = {f["name"]: [f["rpm"], f.get("ok", True)] for f in sensors["fans"]
+                    if f["rpm"] is not None and not f.get("ignored")}
             why = (f"the failsafe took over ({why_failsafe})" if failsafe
                    else "the fans were handed to the BMC" if self.handed_until
                    else "the server powered off" if power == "off"
@@ -491,6 +554,8 @@ class Server:
         local = time.localtime(now)
         settings, (profile_cap, profile) = apply_schedule(self.settings(), local)
         quiet = quiet_cap(settings["quiet"], local)
+        if settings["ignored_fans"]:  # in every mode, and past every cap
+            settings = {**settings, "min_speed": max(settings["min_speed"], IGNORED_MIN_SPEED)}
         # the lowest cap in force, and what to call it in the reason line
         cap, cap_name = min(((c, n) for c, n in ((quiet, "quiet hours"), (profile_cap, profile)) if c is not None),
                             default=(None, None))
@@ -501,6 +566,7 @@ class Server:
             return
         power = sensors.pop("power") or self.state["power"]  # not known this time: as it was
         self.merge_pushed(sensors, now)
+        self.mark_ignored(settings["ignored_fans"], sensors["fans"])
         if power == "on" and self.state["power"] == "off":
             # a starting host can hand the fans back to the BMC, more than once (seen on iDRAC 7): take
             # them back now, and again when the start-up is likely over
@@ -595,7 +661,8 @@ class Server:
             self.missing = {n: self.missing.get(n, 0) + 1 for n in self.known_temps - present}
         self.known_temps |= present
         fans = {f["name"] for f in sensors["fans"]}
-        self.fans_missing = {} if power == "off" else {n: self.fans_missing.get(n, 0) + 1 for n in self.spun - fans}
+        self.fans_missing = {} if power == "off" else {n: self.fans_missing.get(n, 0) + 1
+                                                     for n in self.spun - fans - self.fans_ignored}
         out = [f"{n} stopped reporting" for n, c in sorted(self.missing.items()) if c >= self.MISSING_AFTER]
         out += [f"fan {n} stopped reporting" for n, c in sorted(self.fans_missing.items()) if c >= self.MISSING_AFTER]
         out += [f"{t['name']} reports a fault" for t in sensors["temps"] if t.get("ok") is False]
@@ -793,7 +860,10 @@ class Server:
     def expected_rpm(self, speed):
         """What this speed made the fans turn before: the calibration's measurements, else what was seen
         while they followed. Between two known speeds, in proportion; outside them, None."""
-        cal = [(r["pct"], r["rpm"]) for r in (self.calib or {}).get("results", []) if r.get("rpm")]
+        def average(r):  # without the fans ignored since it was measured
+            rpms = [v for n, v in (r.get("fans") or {}).items() if n not in self.fans_ignored]
+            return sum(rpms) / len(rpms) if rpms and self.fans_ignored else r["rpm"]
+        cal = [(r["pct"], average(r)) for r in (self.calib or {}).get("results", []) if r.get("rpm")]
         pts = sorted(cal) if len(cal) >= 2 else sorted(self.rpm_at.items())
         gap = 100 if len(cal) >= 2 else 10  # a measured curve holds between its steps; odd points seen, only close by
         if speed in dict(pts):
@@ -861,14 +931,14 @@ class Server:
         # A fan at 0 that has not turned since the start is an empty bay or a blank, which some BMCs list:
         # never a failsafe for good. One the BMC itself reports as failed still counts.
         flagged = {f["name"] for f in fans if f.get("ok", True) is False}
-        stopped = set(failed_fans(fans))
+        stopped = set(failed_fans(fans)) - self.fans_ignored
         now_failed = {n for n in stopped if n in self.spun or n in flagged}
         for name in sorted(stopped - now_failed - self.idle_told):
             self.idle_told.add(name)
             self.log(f"Fan {name} reads 0 and has not turned since Fan Control started: taken as an empty bay", "warn")
         self.fan_strikes = {n: self.fan_strikes.get(n, 0) + 1 for n in now_failed}
         low = {f["name"] for f in fans if speed is not None and f.get("floor") and f["rpm"] is not None
-               and f["rpm"] < f["floor"] and f["name"] in self.spun}
+               and f["rpm"] < f["floor"] and f["name"] in self.spun - self.fans_ignored}
         dipped = now_failed | low
         for n in dipped:
             self.fan_dips.setdefault(n, []).append(now)
@@ -1004,7 +1074,7 @@ class Server:
                 "mode": settings["mode"], "failsafe_temp": settings["failsafe_temp"],
                 "applied_speed": s["applied_speed"], "failsafe": s["failsafe"], "error": s["error"],
                 "dry_run": s["dry_run"], "reason": s["reason"], "following": s.get("following"),
-                "power": s["power"], "updated": s["updated"],
+                "power": s["power"], "updated": s["updated"], "ignored_fans": [] if self.over_ignored else settings["ignored_fans"],
                 "watts": (s["sensors"] or {}).get("watts"), "inlet": (s["sensors"] or {}).get("inlet"),
                 "fan_pct": fan_avg(fans, "pct"), "fan_rpm": fan_avg(fans, "rpm"),
                 "spark": [[p["t"], p["cpu"], p["speed"]] for p in hour[::step]]}
@@ -1018,8 +1088,9 @@ def stalled(servers):
 
 
 def fan_avg(fans, key, whole=True):
-    """Average of one fan reading ("rpm" or "pct") over the fans that report it, or None."""
-    vals = [f[key] for f in fans if f.get(key) is not None]
+    """Average of one fan reading ("rpm" or "pct") over the fans that report it, or None. An ignored fan is
+    left out: stopping and starting on its own, it would move the average with no change of speed."""
+    vals = [f[key] for f in fans if f.get(key) is not None and not f.get("ignored")]
     if not vals:
         return None
     avg = sum(vals) / len(vals)

@@ -27,7 +27,8 @@ from .widgets import WIDGET_FIELDS, homarr_widget, save_widget_fields, widget_fi
 
 KEY = b""  # set by app.main() once the data folder is known to be writable
 # what stands between a mistake and a hot server: only an admin session changes these, never a control token
-PROTECTIONS = ("failsafe_temp", "exhaust_limit", "bmc_thresholds", "threshold_margin", "min_speed", "pcie_cooling")
+PROTECTIONS = ("failsafe_temp", "exhaust_limit", "bmc_thresholds", "threshold_margin", "min_speed", "pcie_cooling",
+               "ignored_fans")
 log = logging.getLogger("fanctl.web")
 
 # Sessions and sign-in throttling live in sessions.py; the names stay importable from here.
@@ -232,7 +233,7 @@ def get_state(h):
         body = {**srv.state, **srv.info(), "interval": INTERVAL, "auth": bool(config.WEB_PASSWORD),
                 "version": VERSION, "settings": settings, "history": list(srv.history), "events": list(srv.events),
                 "calibration": json.loads(json.dumps(srv.calib)),  # a copy: the loop changes it in place
-                "handed_until": srv.handed_until,
+                "handed_until": srv.handed_until, **srv.ignored_state(),
                 "clock": {"time": time.strftime("%H:%M"), "offset": time.strftime("%z")}}
     return h.send(200, body)
 
@@ -351,6 +352,10 @@ def post_settings(h):
         touched = [k for k in PROTECTIONS if s[k] != current[k]]
         if touched:
             return h.send(403, {"error": f"a control token cannot change {', '.join(touched)}; an admin can"})
+    if s["ignored_fans"] and s["ignored_fans"] != current["ignored_fans"]:
+        why = srv.refuse_ignored(s["ignored_fans"])
+        if why:
+            return h.send(400, {"error": why})
     srv.save_settings(s, h.who())
     return h.send(200, s)
 

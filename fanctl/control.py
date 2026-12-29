@@ -18,6 +18,7 @@ DEFAULT_SETTINGS = {
     "pcie_cooling": None,      # None = leave untouched, True/False = enforce
     "min_speed": 20,           # never run the fans slower than this in manual modes: cards without a
                                # sensor (HBAs, NICs, NVMe, GPUs) are cooled by this airflow alone
+    "ignored_fans": [],        # names of fans known to be broken: they never trip the failsafe (see ignored_limit)
     "exhaust_limit": 60,       # °C of exhaust air at which the BMC takes over; None turns it off
     "bmc_thresholds": True,    # also hand over when any sensor nears the warning threshold the BMC defines
     "threshold_margin": 5,     # how far below that threshold, in °C
@@ -113,6 +114,17 @@ def decide(settings, cpu_temp, was_failsafe=False, sensors=None):
             speed = curve_speed(extra["curve"], t)
             reason = f"curve at {'exhaust air' if extra['source'] == 'exhaust' else extra['source']} {t:.0f}°C"
     return "manual", max(speed, floor), reason, False
+
+
+IGNORED_MIN_SPEED = 20  # % the fans never go below while any fan is ignored: the others move its air too
+IGNORED_MAX = 4
+
+
+def ignored_limit(total):
+    """How many of a server's fans may be ignored: a quarter, at least one and at most IGNORED_MAX, never
+    the only one. Servers are built to run with one fan (or one two-rotor module) lost; with three quarters
+    left, the others can still make up for the air. Past that the BMC should have them."""
+    return 0 if total < 2 else min(IGNORED_MAX, max(1, total // 4))
 
 
 def failed_fans(fans):
@@ -231,6 +243,11 @@ def validate_settings(new, current):
         raise ValueError("pcie_cooling must be null, true or false")
     if not (type(s["min_speed"]) is int and 0 <= s["min_speed"] <= 60):
         raise ValueError("minimum speed must be a whole number from 0 to 60")
+    ign = s["ignored_fans"]
+    if not (isinstance(ign, list) and len(ign) <= IGNORED_MAX and all(
+            isinstance(n, str) and 1 <= len(n) <= 60 and n.isprintable() for n in ign) and len(set(ign)) == len(ign)):
+        raise ValueError(f"ignored fans must be a list of up to {IGNORED_MAX} different fan names")
+    s["ignored_fans"] = sorted(ign)
     if s["exhaust_limit"] is not None and not (type(s["exhaust_limit"]) in (int, float) and 30 <= s["exhaust_limit"] <= 90):
         raise ValueError("exhaust limit must be between 30 and 90 °C, or empty to turn it off")
     if not (type(s["threshold_margin"]) in (int, float) and 0 <= s["threshold_margin"] <= 20):

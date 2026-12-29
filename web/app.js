@@ -189,6 +189,7 @@ function card(x) {
       <dl><div><dt>Fans</dt><dd>${fans}</dd></div><div><dt>Power</dt><dd>${x.watts == null ? "—" : fmt(x.watts) + " W"}</dd></div>
         <div><dt>Inlet</dt><dd>${x.inlet == null ? "—" : fmt(tv(x.inlet)) + " " + tu()}</dd></div></dl>
     </div>
+    ${x.ignored_fans?.length ? `<div class="card-sub">Ignored fans: ${esc(x.ignored_fans.join(", "))}</div>` : ""}
     ${cardSpark(x.spark)}
     <div class="card-foot"><span class="state ${st.cls}">${esc(x.error ? "Unreachable: " + x.error : st.text)}</span><span class="badge">${badge}</span></div>
   </a>`;
@@ -220,8 +221,9 @@ function tiles(drivers, selected, links) {
 function renderServer() {
   const s = server, sens = s.sensors || { temps: [], fans: [] };
   const auto = s.effective === "auto", monitor = s.effective === "monitor" || !s.control;
-  const rpms = sens.fans.map(f => f.rpm).filter(v => v != null);
-  const pcts = sens.fans.map(f => f.pct).filter(v => v != null);
+  const counted = sens.fans.filter(f => !f.ignored);  // a broken fan says nothing of the others' speed
+  const rpms = counted.map(f => f.rpm).filter(v => v != null);
+  const pcts = counted.map(f => f.pct).filter(v => v != null);
   const avgRpm = rpms.length ? rpms.reduce((a, b) => a + b) / rpms.length : null;
   const avgPct = pcts.length ? pcts.reduce((a, b) => a + b) / pcts.length : null;
 
@@ -251,6 +253,11 @@ function renderServer() {
   }
   if (!alert) $("#alert-msg").dataset.en = "";
   $("#accept-cert").hidden = !(s.error && s.error.includes("certificate changed") && overview?.role === "admin");
+
+  const ign = s.ignored_fans || [];
+  const note = ign.length ? `Ignored fans: ${ign.join(", ")}. If one stops, the failsafe does not trip. Take it off the list once it is replaced.` : "";
+  $("#ignored-note").hidden = !ign.length;
+  if ($("#ignored-note").dataset.en !== note) { $("#ignored-note").textContent = note; $("#ignored-note").dataset.en = note; }
 
   const cpus = sens.temps.filter(t => t.cpu).sort((a, b) => b.value - a.value);
   const fs = draft.failsafe_temp;
@@ -285,7 +292,7 @@ function renderServer() {
   $("#fan-unit").textContent = rpms.length ? "RPM" : "%";
   $("#fans").innerHTML = sens.fans.map(f => {
     const pct = f.rpm != null ? f.rpm / maxRpm * 100 : f.pct;
-    return `<tr><td>${esc(f.name)}${f.ok ? "" : ' <span class="muted">· alert</span>'}</td>
+    return `<tr><td>${esc(f.name)}${f.ignored ? ' <span class="muted">· ignored</span>' : f.ok ? "" : ' <span class="muted">· alert</span>'}</td>
     <td class="bar"><div class="meter"><i style="width:${clamp(pct ?? 0, 0, 100)}%"></i></div></td>
     <td class="r">${f.rpm != null ? f.rpm.toLocaleString() : f.pct}${f.floor ? `<small class="muted" title="${translate("BMC minimum")}"> / ≥${Math.round(f.floor)}</small>` : ""}</td></tr>`;
   }).join("") || '<tr class="empty"><td colspan="3">No readings</td></tr>';
@@ -377,6 +384,7 @@ function renderControls() {
   $("#margin-text").textContent = fmt(td(draft.threshold_margin));
   $$("#bmc-thr button").forEach(b => b.setAttribute("aria-pressed", b.dataset.thr === String(draft.bmc_thresholds)));
   $$("#dry button").forEach(b => b.setAttribute("aria-pressed", b.dataset.dry === String(draft.dry_run)));
+  renderIgnored();
   $$("#quiet-on button").forEach(b => b.setAttribute("aria-pressed", b.dataset.quiet === String(draft.quiet.enabled)));
   $("#quiet-fields").classList.toggle("off", !draft.quiet.enabled);
   for (const sel of ["#quiet-start", "#quiet-end", "#quiet-max"]) $(sel).disabled = !draft.quiet.enabled;
@@ -389,6 +397,23 @@ function renderControls() {
   renderSchedule();
   if (drag == null) renderCurve();
 }
+
+// one button per fan; a fan gone from the list stays while it is ignored, so it can be taken off
+function renderIgnored() {
+  const on = draft.ignored_fans || [], max = server?.ignored_max ?? 0;
+  const names = [...new Set([...(server?.fan_names || []), ...on])];
+  $("#ignored-row").hidden = !names.length;
+  setHTML($("#ignored-fans"), names.map(n => `<button type="button" data-fan="${esc(n)}" aria-pressed="${on.includes(n)}"${
+    !on.includes(n) && on.length >= max ? " disabled" : ""}>${esc(n)}</button>`).join(""));
+}
+$("#ignored-fans").addEventListener("click", e => {
+  const n = e.target.closest("[data-fan]")?.dataset.fan;
+  if (!n) return;
+  const on = draft.ignored_fans || [];
+  draft.ignored_fans = (on.includes(n) ? on.filter(x => x !== n) : [...on, n]).sort();
+  touch();
+  $$("#ignored-fans button").find(b => b.dataset.fan === n)?.focus();  // redrawn: keep the keyboard's place
+});
 
 // ---------------------------------------------------------------- schedule
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -497,7 +522,7 @@ $("#smart-forget").onclick = async () => {
 function minSpeedWarning() {
   const c = server?.calibration, p = draft.min_speed;
   const res = (c?.results || []).slice().sort((a, b) => a.pct - b.pct);
-  for (const f of (server?.sensors?.fans || []).filter(f => f.floor)) {
+  for (const f of (server?.sensors?.fans || []).filter(f => f.floor && !f.ignored)) {
     const pts = res.filter(r => r.fans?.[f.name] != null).map(r => [r.pct, r.fans[f.name]]);
     if (pts.length < 2) continue;
     if (p < pts[0][0]) {
@@ -516,7 +541,8 @@ function minSpeedWarning() {
 const CHANGE_LABELS = { mode: "mode", fixed_speed: "fixed speed", curve: "curve", curve_source: "curve sensor",
   smart_target: "smart target", failsafe_temp: "CPU failsafe", min_speed: "minimum speed", exhaust_limit: "exhaust limit",
   bmc_thresholds: "BMC thresholds", threshold_margin: "threshold margin", ramp_down_seconds: "ramp-down delay",
-  quiet: "quiet hours", schedule: "schedule", dry_run: "dry run", pcie_cooling: "PCIe cooling" };
+  quiet: "quiet hours", schedule: "schedule", dry_run: "dry run", pcie_cooling: "PCIe cooling",
+  ignored_fans: "ignored fans" };
 let changes = [];
 async function loadChanges() {
   const box = $("#changes-list");
@@ -525,7 +551,7 @@ async function loadChanges() {
   changes = (await r.json()).changes;
   box.innerHTML = !changes.length ? `<p class="hint">${translate("Nothing saved yet.")}</p>` : `<table><tbody>${changes.map((c, i) => {
     const before = changes[i + 1]?.settings;
-    const what = before ? Object.keys(CHANGE_LABELS).filter(k => JSON.stringify(c.settings[k]) !== JSON.stringify(before[k]))
+    const what = before ? Object.keys(CHANGE_LABELS).filter(k => JSON.stringify(c.settings[k] ?? []) !== JSON.stringify(before[k] ?? []))
       .map(k => translate(CHANGE_LABELS[k])) : [translate("the oldest kept")];
     return `<tr><td class="mono">${new Date(c.t * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</td>
       <td>${esc(what.join(", ") || translate("nothing changed"))}<br><small class="muted">${esc(c.who || "")}</small></td>
@@ -728,6 +754,8 @@ function coolingCuts(before, after) {
   if (before.exhaust_limit != null && after.exhaust_limit == null) cuts.push(translate("Exhaust air limit turned off"));
   if (before.bmc_thresholds && !after.bmc_thresholds) cuts.push(translate("BMC warning thresholds turned off"));
   if (before.pcie_cooling !== false && after.pcie_cooling === false) cuts.push(translate("Dell's cooling for third-party PCIe cards turned off"));
+  const ignored = (after.ignored_fans || []).filter(n => !(before.ignored_fans || []).includes(n));
+  if (ignored.length) cuts.push(`${translate("Fans that no longer trip the failsafe")}: ${ignored.join(", ")}`);
   const was = at65(before), now = at65(after);
   if (now != null && now < 30 && (was == null || now < was - 5)) cuts.push(`${translate("Fans at 65 °C")}: ${now} %`);
   return cuts;
